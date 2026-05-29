@@ -1,0 +1,76 @@
+# Test manifest for scripts/verify.py.
+# Drop .eml files into tests/emails/ and add an entry per file here.
+# Run: primedump-env/bin/python scripts/verify.py tests/manifest.example.yaml
+#
+# Every assertion below is optional -- omit a key and verify.py won't check it.
+
+- file: example_dumpster_invoice.eml
+  description: standard rental + overage from a known hauler
+  expect:
+    email_type: invoice
+    is_urgent: false
+    sender_type: automated
+    document_type: invoice
+    service_type: dumpster
+    line_item_count: 2
+    line_item_types: [rental, overage]
+    overage: true
+    needs_review: false
+    hauler_matched: true
+    zoho_creates:
+      - module: Hauler_Invoice
+        line_item_type: rental
+      - module: Hauler_Invoice
+        line_item_type: overage
+    zoho_tags:
+      - {tag: Overage}
+    labels:
+      - ap-processed-dumpster-invoice
+      - ap-overage
+    hauler_payment_record: false
+    slack_posts: 0
+
+- file: example_missing_card.eml
+  description: hauler flagging expired card -- always triggers Hauler Payments
+  expect:
+    email_type: missing_card
+    labels:
+      - ap-missing-card
+      - ap-missing-card-notified
+    hauler_payment_record: true
+    slack_posts: 2     # missing-card notice + HP creation
+    zoho_creates:
+      - module: Hauler_Payments
+
+- file: example_past_due_urgent.eml
+  description: real-person past-due with explicit service threat
+  expect:
+    email_type: past_due
+    is_urgent: true
+    sender_type: real_person
+    labels:
+      - ap-past-due
+      - ap-past-due-notified
+    hauler_payment_record: true
+    zoho_creates:
+      - module: Hauler_Payments
+
+- file: example_credit_memo.eml
+  description: refund / credit memo, no Hauler Payments record
+  expect:
+    email_type: credit_memo
+    document_type: credit_memo
+    line_item_count: 1
+    zoho_creates:
+      - module: Credit_Memo
+    labels:
+      - ap-credit-memo-processed
+    hauler_payment_record: false
+
+- file: example_statement.eml
+  description: periodic statement -- exit with label, no records
+  expect:
+    email_type: statement
+    labels: [ap-statements]
+    zoho_creates: []
+    hauler_payment_record: false

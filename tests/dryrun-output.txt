@@ -1,0 +1,348 @@
+================================================================================
+AP INBOX AUTOMATION — DRY-RUN BREAKPOINT
+================================================================================
+Zoho API:   https://www.zohoapis.com
+Module:     AP_Emails
+Mode:       DRY-RUN (no writes)
+
+Pre-flight checks:
+  [OK]  Zoho auth refresh -> token ...5cd3edca
+  [OK]  AP_Emails schema fetched -- 37 fields, 9 picklists
+
+================================================================================
+BUILDING PER-EMAIL PLANS (classify + parse + match + payload)
+================================================================================
+[1/7] Invoice - Reminder_ Your payment is due in 3 days.eml...
+[2/7] Invoice 62154 from B & J Septic Pumping, L.L.C..eml...
+[3/7] Invoice 71586 from SOUTHERN COMFORT, LLC.eml...
+[4/7] Invoice 933 from JUNK BOX DUMPSTER RENTAL LLC is now canceled.eml...
+[5/7] You have a new invoice #1996.eml...
+[6/7] Your Account is Past Due (I81362).eml...
+[7/7] Your Invoice I60618 is Ready.eml...
+  -- planning took 75.9s
+
+================================================================================
+EMAIL 1/7  —  Invoice - Reminder_ Your payment is due in 3 days.eml
+================================================================================
+From:        BWI Sanitation <quickbooks@notification.intuit.com>
+Sender addr: quickbooks@notification.intuit.com
+Subject:     Invoice - Reminder: Your payment is due in 3 days
+Attachments: ['Invoice_S263848_from_BWI_Sanitation.pdf']
+
+Classify: type='invoice' urgent=False sender_type='automated'
+  summary: Reminder for payment of invoice S26-3848 with a balance due of $92.65.
+
+Parse: hauler='BWI Sanitation'
+  address: 'Brookline' 'MO' '65619'
+  email/phone/web: '' / '8772941000' / 'bwisanitation.com'
+  invoice#='S26-3848'  total=92.65  lines=2
+
+Vendor match: CONFIRMED via PHONE_EXACT
+  vendor_id=5257152000027835139  name='BWI Sanitation (Brookline, MO 65619)'  conf=0.95
+
+Planned Zoho call:
+  POST https://www.zohoapis.com/crm/v6/AP_Emails
+  Authorization: Zoho-oauthtoken <redacted>
+  Body: data: [payload]  -- payload size 1132 bytes
+  Payload keys (21):
+    Email_Type                     = 'Invoice'
+    Sender_Type                    = 'Automated'
+    Is_Urgent                      = 'No'
+    Summary                        = 'Reminder for payment of invoice S26-3848 with a balance due of $92.65.\n\n--- Hauler Cont...'
+    Status                         = 'Auto-Processed'
+    Email                          = 'quickbooks@notification.intuit.com'
+    Tag                            = 'match:phone_exact'
+    Hauler_Name                    = '5257152000027835139'
+    Hauler_Invoice_Number          = 'S26-3848'
+    Invoice_Link                   = '(Drive webViewLink: to be set by pipeline)'
+    Amount_Due                     = 92.65
+    Bill_Date                      = '2026-04-14'
+    Due_Date                       = '2026-05-14'
+    Service_Address_Zip_Code       = '65802'
+    Payment_Methods                = 'Pay, Visa, MasterCard, Amex, Bank, PayPal, Venmo'
+    Overall_Confidence             = '0.9'
+    Task_Type                      = ['Construction Porta Potty']
+    Mark_Invoice_As                = 'Unpaid'
+    Line_Items                     = 'rental $85.0, fuel_surcharge $7.65'
+    Line_Item_Description          = '[1] rental: $85.0 -- Const. / Portable Toilet\n[2] fuel_surcharge: $7.65 -- Fuel Surcharge'
+    Line_Item_Type                 = 'Rental'
+
+[VALIDATION OK]
+
+Vendor lookup pre-flight: Hauler_Name id='5257152000027835139' -> 'BWI Sanitation (Brookline, MO 65619)'
+
+================================================================================
+EMAIL 2/7  —  Invoice 62154 from B & J Septic Pumping, L.L.C..eml
+================================================================================
+From:        "B & J Septic Pumping, L.L.C." <quickbooks@notification.intuit.com>
+Sender addr: quickbooks@notification.intuit.com
+Subject:     Invoice 62154 from B & J Septic Pumping, L.L.C.
+Attachments: ['Invoice_62154_from_B__J_Septic_Pumping_LLC.pdf']
+
+Classify: type='invoice' urgent=False sender_type='automated'
+  summary: Invoice 62154 from B & J Septic Pumping, L.L.C. with a balance due of $309.00.
+
+Parse: hauler='B & J Septic Pumping, L.L.C.'
+  address: 'Silex' 'MO' '63377'
+  email/phone/web: 'bjseptic@hotmail.com' / '' / ''
+  invoice#='62154'  total=309.0  lines=2
+
+Vendor match: CONFIRMED via EMAIL_HAULER_PRINTED
+  vendor_id=5257152000027878091  name='B & J Septic Pumping LLC (Silex, MO 63377)'  conf=0.98
+
+Planned Zoho call:
+  POST https://www.zohoapis.com/crm/v6/AP_Emails
+  Authorization: Zoho-oauthtoken <redacted>
+  Body: data: [payload]  -- payload size 1205 bytes
+  Payload keys (21):
+    Email_Type                     = 'Invoice'
+    Sender_Type                    = 'Automated'
+    Is_Urgent                      = 'No'
+    Summary                        = 'Invoice 62154 from B & J Septic Pumping, L.L.C. with a balance due of $309.00.\n\n--- Hau...'
+    Status                         = 'Auto-Processed'
+    Email                          = 'quickbooks@notification.intuit.com'
+    Tag                            = 'match:email_hauler_printed'
+    Hauler_Name                    = '5257152000027878091'
+    Hauler_Invoice_Number          = '62154'
+    Invoice_Link                   = '(Drive webViewLink: to be set by pipeline)'
+    Amount_Due                     = 309.0
+    Bill_Date                      = '2026-05-11'
+    Due_Date                       = '2026-05-31'
+    Service_Address_Zip_Code       = '63390'
+    Payment_Methods                = 'MasterCard, Visa, American Express, Discover, ApplePay, Venmo, PayPal'
+    Overall_Confidence             = '0.95'
+    Task_Type                      = ['Construction Porta Potty']
+    Mark_Invoice_As                = 'Unpaid'
+    Line_Items                     = 'rental $300.0, administrative_fee $9.0'
+    Line_Item_Description          = '[1] rental: $300.0 -- 2 Unit Porta Potty (Includes Pickup & Delivery)\n[2] administrativ...'
+    Line_Item_Type                 = 'Rental'
+
+[VALIDATION OK]
+
+Vendor lookup pre-flight: Hauler_Name id='5257152000027878091' -> 'B & J Septic Pumping LLC (Silex, MO 63377)'
+
+================================================================================
+EMAIL 3/7  —  Invoice 71586 from SOUTHERN COMFORT, LLC.eml
+================================================================================
+From:        Southerncomfort855@gmail.com
+Sender addr: Southerncomfort855@gmail.com
+Subject:     Invoice 71586 from SOUTHERN COMFORT, LLC
+Attachments: ['Inv_71586_from_SOUTHERN_COMFORT_LLC_27152.pdf']
+
+Classify: type='invoice' urgent=False sender_type='real_person'
+  summary: Invoice 71586 for $250.00 is attached, requesting payment.
+
+Parse: hauler='SOUTHERN COMFORT, LLC'
+  address: 'HOPKINSVILLE' 'KY' '42240'
+  email/phone/web: '' / '2708856121' / ''
+  invoice#='71586'  total=250.0  lines=2
+
+Vendor match: CONFIRMED via PHONE_EXACT
+  vendor_id=5257152000027878151  name='Southern Comfort LLC (Hopkinsville, KY 42240)'  conf=0.95
+
+Planned Zoho call:
+  POST https://www.zohoapis.com/crm/v6/AP_Emails
+  Authorization: Zoho-oauthtoken <redacted>
+  Body: data: [payload]  -- payload size 939 bytes
+  Payload keys (18):
+    Email_Type                     = 'Invoice'
+    Sender_Type                    = 'real_person'
+    Is_Urgent                      = 'No'
+    Summary                        = 'Invoice 71586 for $250.00 is attached, requesting payment.\n\n--- Hauler Contact (from in...'
+    Status                         = 'Auto-Processed'
+    Email                          = 'Southerncomfort855@gmail.com'
+    Tag                            = 'match:phone_exact'
+    Hauler_Name                    = '5257152000027878151'
+    Hauler_Invoice_Number          = '71586'
+    Invoice_Link                   = '(Drive webViewLink: to be set by pipeline)'
+    Amount_Due                     = 250.0
+    Bill_Date                      = '2026-03-23'
+    Overall_Confidence             = '0.9'
+    Task_Type                      = ['Construction Porta Potty']
+    Mark_Invoice_As                = 'Unpaid'
+    Line_Items                     = 'rental $100.0, delivery $150.0'
+    Line_Item_Description          = '[1] rental: $100.0 -- PORTABLE TOILET\n[2] delivery: $150.0 -- Delivery/Pick up of units'
+    Line_Item_Type                 = 'Rental'
+
+[VALIDATION OK]
+
+Vendor lookup pre-flight: Hauler_Name id='5257152000027878151' -> 'Southern Comfort LLC (Hopkinsville, KY 42240)'
+
+================================================================================
+EMAIL 4/7  —  Invoice 933 from JUNK BOX DUMPSTER RENTAL LLC is now canceled.eml
+================================================================================
+From:        JUNK BOX DUMPSTER RENTAL LLC <invoice@authorize.net>
+Sender addr: invoice@authorize.net
+Subject:     Invoice 933 from JUNK BOX DUMPSTER RENTAL LLC is now canceled
+Attachments: (none)
+
+[SKIP] no attachments + body < 200 chars (would label ap-no-invoice)
+
+================================================================================
+EMAIL 5/7  —  You have a new invoice #1996.eml
+================================================================================
+From:        DumpStor of Tulsa <docket@yourdocket.com>
+Sender addr: docket@yourdocket.com
+Subject:     You have a new invoice #1996
+Attachments: ['invoice-1996.pdf']
+
+Classify: type='invoice' urgent=False sender_type='automated'
+  summary: You have a new invoice #1996 for $0.00 from DumpStor of Tulsa.
+
+Parse: hauler='DumpStor of Tulsa'
+  address: 'Owasso' 'OK' '74055'
+  email/phone/web: 'tulsa@dumpstor.com' / '9182213867' / ''
+  invoice#='1996'  total=350.0  lines=1
+
+Vendor match: CONFIRMED via EMAIL_HAULER_PRINTED
+  vendor_id=5257152001151275997  name='DumpStor of Tulsa (Owasso, OK 74055)'  conf=0.98
+
+Planned Zoho call:
+  POST https://www.zohoapis.com/crm/v6/AP_Emails
+  Authorization: Zoho-oauthtoken <redacted>
+  Body: data: [payload]  -- payload size 991 bytes
+  Payload keys (21):
+    Email_Type                     = 'Invoice'
+    Sender_Type                    = 'Automated'
+    Is_Urgent                      = 'No'
+    Summary                        = 'You have a new invoice #1996 for $0.00 from DumpStor of Tulsa.\n\n--- Hauler Contact (fro...'
+    Status                         = 'Auto-Processed'
+    Email                          = 'docket@yourdocket.com'
+    Tag                            = 'match:email_hauler_printed'
+    Hauler_Name                    = '5257152001151275997'
+    Hauler_Invoice_Number          = '1996'
+    Invoice_Link                   = '(Drive webViewLink: to be set by pipeline)'
+    Amount_Due                     = 350.0
+    Bill_Date                      = '2026-05-06'
+    Due_Date                       = '2026-05-06'
+    Service_Address_Zip_Code       = '74116'
+    Payment_Methods                = 'Card'
+    Overall_Confidence             = '1'
+    Task_Type                      = ['Dumpster']
+    Mark_Invoice_As                = 'Unpaid'
+    Line_Items                     = 'rental $350.0'
+    Line_Item_Description          = '[1] rental: $350.0 -- 20 YD Open Top C&D'
+    Line_Item_Type                 = 'Rental'
+
+[VALIDATION OK]
+
+Vendor lookup pre-flight: Hauler_Name id='5257152001151275997' -> 'DumpStor of Tulsa (Owasso, OK 74055)'
+
+================================================================================
+EMAIL 6/7  —  Your Account is Past Due (I81362).eml
+================================================================================
+From:        WESTWOOD SANITATION <no-reply@servicecore.com>
+Sender addr: no-reply@servicecore.com
+Subject:     Your Account is Past Due (I81362)
+Attachments: ['I81362.pdf']
+
+Classify: type='past_due' urgent=False sender_type='automated'
+  summary: This is a reminder that invoice I81362 is past due, with an amount due of $168.38.
+
+Parse: hauler='A - Westwood Sanitation - Portable Toilets'
+  address: 'Westwood' 'CA' '96137'
+  email/phone/web: 'westwoodsanitation@gmail.com' / '5305963064' / ''
+  invoice#='I81362'  total=168.38  lines=3
+
+Vendor match: CONFIRMED via EMAIL_HAULER_PRINTED
+  vendor_id=5257152000027839046  name='Westwood Sanitation (Susanville, CA 96130)'  conf=0.98
+
+Planned Zoho call:
+  POST https://www.zohoapis.com/crm/v6/AP_Emails
+  Authorization: Zoho-oauthtoken <redacted>
+  Body: data: [payload]  -- payload size 1154 bytes
+  Payload keys (21):
+    Email_Type                     = 'Other'
+    Sender_Type                    = 'Automated'
+    Is_Urgent                      = 'No'
+    Summary                        = '[PAST_DUE] This is a reminder that invoice I81362 is past due, with an amount due of $1...'
+    Status                         = 'Auto-Processed'
+    Email                          = 'no-reply@servicecore.com'
+    Tag                            = 'match:email_hauler_printed'
+    Hauler_Name                    = '5257152000027839046'
+    Hauler_Invoice_Number          = 'I81362'
+    Invoice_Link                   = '(Drive webViewLink: to be set by pipeline)'
+    Amount_Due                     = 168.38
+    Bill_Date                      = '2025-09-18'
+    Due_Date                       = '2025-10-16'
+    Service_Address_Zip_Code       = '96137'
+    Payment_Methods                = 'app.servicecore.com/payment'
+    Overall_Confidence             = '1'
+    Task_Type                      = ['Construction Porta Potty']
+    Mark_Invoice_As                = 'Unpaid'
+    Line_Items                     = 'rental $150.0, other $7.5, tax $10.88'
+    Line_Item_Description          = '[1] rental: $150.0 -- Rent\n[2] other: $7.5 -- DISPM\n[3] tax: $10.88 -- Tax (01) - 7.25%'
+    Line_Item_Type                 = 'Rental'
+
+[VALIDATION OK]
+
+Vendor lookup pre-flight: Hauler_Name id='5257152000027839046' -> 'Westwood Sanitation (Susanville, CA 96130)'
+
+================================================================================
+EMAIL 7/7  —  Your Invoice I60618 is Ready.eml
+================================================================================
+From:        "CLEAN DELAWARE, LLC (site services)" <no-reply@servicecore.com>
+Sender addr: no-reply@servicecore.com
+Subject:     Your Invoice I60618 is Ready
+Attachments: ['I60618.pdf']
+
+Classify: type='invoice' urgent=False sender_type='automated'
+  summary: Invoice I60618 is ready to view with an amount due of $495.00.
+
+Parse: hauler='CLEAN DELAWARE, LLC (site services)'
+  address: 'Milton' 'DE' '19968'
+  email/phone/web: 'info@cleandelaware.com' / '3026844221' / ''
+  invoice#='I60618'  total=495.0  lines=1
+
+Vendor match: CONFIRMED via EMAIL_HAULER_PRINTED
+  vendor_id=5257152000102372776  name='Clean Delaware Inc. (Lewes, DE 19958)'  conf=0.98
+
+Planned Zoho call:
+  POST https://www.zohoapis.com/crm/v6/AP_Emails
+  Authorization: Zoho-oauthtoken <redacted>
+  Body: data: [payload]  -- payload size 1033 bytes
+  Payload keys (21):
+    Email_Type                     = 'Invoice'
+    Sender_Type                    = 'Automated'
+    Is_Urgent                      = 'No'
+    Summary                        = 'Invoice I60618 is ready to view with an amount due of $495.00.\n\n--- Hauler Contact (fro...'
+    Status                         = 'Auto-Processed'
+    Email                          = 'no-reply@servicecore.com'
+    Tag                            = 'match:email_hauler_printed'
+    Hauler_Name                    = '5257152000102372776'
+    Hauler_Invoice_Number          = 'I60618'
+    Invoice_Link                   = '(Drive webViewLink: to be set by pipeline)'
+    Amount_Due                     = 495.0
+    Bill_Date                      = '2026-05-11'
+    Due_Date                       = '2026-05-11'
+    Service_Address_Zip_Code       = '19930'
+    Payment_Methods                = 'app.servicecore.com/payment'
+    Overall_Confidence             = '1'
+    Task_Type                      = ['Dumpster']
+    Mark_Invoice_As                = 'Unpaid'
+    Line_Items                     = 'rental $495.0'
+    Line_Item_Description          = '[1] rental: $495.0 -- DUMPSTER 30 YD SPECIAL RES.'
+    Line_Item_Type                 = 'Rental'
+
+[VALIDATION OK]
+
+Vendor lookup pre-flight: Hauler_Name id='5257152000102372776' -> 'Clean Delaware Inc. (Lewes, DE 19958)'
+
+================================================================================
+BREAKPOINT SUMMARY
+================================================================================
+#   File                                                    Plan           Match                    Rule                   Vendor lookup         
+-------------------------------------------------------------------------------------------------------------------------------------------------
+1   Invoice - Reminder_ Your payment is due in 3 days.eml   POST AP_Emails CONFIRMED                PHONE_EXACT            BWI Sanitation (Brook 
+2   Invoice 62154 from B & J Septic Pumping, L.L.C..eml     POST AP_Emails CONFIRMED                EMAIL_HAULER_PRINTED   B & J Septic Pumping  
+3   Invoice 71586 from SOUTHERN COMFORT, LLC.eml            POST AP_Emails CONFIRMED                PHONE_EXACT            Southern Comfort LLC  
+4   Invoice 933 from JUNK BOX DUMPSTER RENTAL LLC is now c  SKIP           -                        -                      -                     
+5   You have a new invoice #1996.eml                        POST AP_Emails CONFIRMED                EMAIL_HAULER_PRINTED   DumpStor of Tulsa (Ow 
+6   Your Account is Past Due (I81362).eml                   POST AP_Emails CONFIRMED                EMAIL_HAULER_PRINTED   Westwood Sanitation ( 
+7   Your Invoice I60618 is Ready.eml                        POST AP_Emails CONFIRMED                EMAIL_HAULER_PRINTED   Clean Delaware Inc. ( 
+
+Total planned POSTs : 6
+Plans with issues   : 0
+AP_Emails endpoint  : https://www.zohoapis.com/crm/v6/AP_Emails
+
+>>> DRY-RUN COMPLETE. Re-run with --execute to actually POST these records.
