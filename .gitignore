@@ -16,3 +16,4 @@ credentials/
 *.credentials.json
 secrets/
 cache/
+.claude/

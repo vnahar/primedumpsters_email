@@ -10,28 +10,80 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import email
+import hashlib
 import json
 import re
 import sys
 import time
+from email import policy
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from src.secrets import ensure_openai_key
+ensure_openai_key()
+
 from src import openai_client, zoho_client
 from src.config import get_settings
-from scripts.verify import parse_eml
+from src.google_clients import Attachment, FetchedEmail, clean_body
 
-EMAILS = [
-    "Invoice - Reminder_ Your payment is due in 3 days.eml",
-    "Invoice 62154 from B & J Septic Pumping, L.L.C..eml",
-    "Invoice 71586 from SOUTHERN COMFORT, LLC.eml",
-    "Invoice 933 from JUNK BOX DUMPSTER RENTAL LLC is now canceled.eml",
-    "You have a new invoice #1996.eml",
-    "Your Account is Past Due (I81362).eml",
-    "Your Invoice I60618 is Ready.eml",
-]
+
+def parse_eml(path: Path) -> FetchedEmail:
+    """Parse a .eml file into a FetchedEmail."""
+    raw = path.read_bytes()
+    msg: EmailMessage = email.message_from_bytes(raw, policy=policy.default)  # type: ignore[assignment]
+    subject = (msg.get("Subject") or "").strip()
+    from_addr = (msg.get("From") or "").strip()
+    to_addr = (msg.get("To") or "").strip()
+    reply_to = (msg.get("Reply-To") or "").strip()
+
+    body_text, body_html = "", ""
+    attachments: list[Attachment] = []
+    for part in msg.walk():
+        cdisp = (part.get_content_disposition() or "").lower()
+        ctype = part.get_content_type()
+        filename = part.get_filename()
+        if cdisp == "attachment" or filename:
+            data = part.get_payload(decode=True) or b""
+            attachments.append(Attachment(filename or "attachment.bin", ctype, data))
+            continue
+        if part.is_multipart():
+            continue
+        if ctype == "text/plain" and not body_text:
+            body_text = part.get_content() if hasattr(part, "get_content") else \
+                (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
+        elif ctype == "text/html" and not body_html:
+            body_html = part.get_content() if hasattr(part, "get_content") else \
+                (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
+
+    internal_date_ms = 0
+    if (date_hdr := msg.get("Date")):
+        try:
+            from email.utils import parsedate_to_datetime
+            internal_date_ms = int(parsedate_to_datetime(date_hdr).timestamp() * 1000)
+        except Exception:
+            pass
+
+    synthetic_id = "eml-" + hashlib.sha256(raw).hexdigest()[:16]
+    return FetchedEmail(
+        message_id=synthetic_id, thread_id=synthetic_id,
+        internal_date_ms=internal_date_ms, from_addr=from_addr, to_addr=to_addr,
+        subject=subject, body_text=body_text, body_html=body_html,
+        reply_to=reply_to, attachments=attachments, label_ids=[],
+        snippet=clean_body(body_text or body_html)[:150],
+    )
+
+EMAIL_DIR = Path("tests/emails")
+
+
+def discover_emails() -> list[str]:
+    """Find all .eml files in tests/emails/."""
+    if not EMAIL_DIR.exists():
+        return []
+    return sorted(p.name for p in EMAIL_DIR.iterdir() if p.suffix.lower() == ".eml")
 
 
 def is_pdf(a) -> bool:
@@ -117,19 +169,19 @@ def verify_vendor_id(vendor_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_plan_for_email(filename: str) -> dict[str, Any]:
-    eml = Path("tests/emails") / filename
-    fetched = parse_eml(eml)
+def build_plan_for_fetched(fetched: FetchedEmail, source_label: str) -> dict[str, Any]:
+    """Build the AP_Emails plan. Works for both .eml-parsed and Gmail-fetched emails."""
     pdfs = [a for a in fetched.attachments if is_pdf(a)]
     se = sender_email(fetched.from_addr)
 
     plan: dict[str, Any] = {
-        "filename": filename, "from": fetched.from_addr, "sender_email": se,
+        "filename": source_label, "from": fetched.from_addr, "sender_email": se,
         "subject": fetched.subject, "attachments": [a.filename for a in fetched.attachments],
         "skipped_reason": None, "method": None, "endpoint": None,
         "payload": None, "validation_issues": [],
         "classification": None, "parse": None, "vendor": None,
         "vendor_verified_name": None,
+        "_fetched": fetched,
     }
 
     # substance check
@@ -149,11 +201,20 @@ def build_plan_for_email(filename: str) -> dict[str, Any]:
         plan["skipped_reason"] = "hauler_agreement (forwarded to CS, no AP_Emails record per policy)"
         return plan
 
-    # parse PDFs on any AP-actionable type so we can pull hauler contact info
-    # (the matcher uses email/phone/website from the parsed hauler block)
-    if email_type in ("invoice", "credit_memo", "past_due", "missing_card") and pdfs:
+    # Parse whenever there is something to extract from -- a PDF OR substantive
+    # body text. Always include subject + from + body so:
+    #   - Body-only invoices (no attachment) still get parsed
+    #   - Misclassified emails (e.g. "other") still get their data captured
+    #   - PDF + body together help the model disambiguate edge cases
+    has_pdfs_or_images = bool(pdfs)
+    body_has_content = len(fetched.cleaned_body.strip()) >= 120
+    if has_pdfs_or_images or body_has_content:
         plan["parse"] = openai_client.parse_document(
-            pdf_attachments=pdfs, image_attachments=[], body_text=None,
+            pdf_attachments=pdfs,
+            image_attachments=[],
+            body_text=fetched.cleaned_body[:8000],
+            subject=fetched.subject,
+            from_addr=fetched.from_addr,
         )
 
     # vendor lookup
@@ -170,17 +231,12 @@ def build_plan_for_email(filename: str) -> dict[str, Any]:
         candidate_name=candidate_name, hauler=hauler_block, sender_email=se,
     )
 
-    # status + tag
-    parse_failed = email_type in ("invoice", "credit_memo") and not (parse and parse.get("line_items"))
-    overall = float((parse or {}).get("overall_confidence") or 0)
-    needs_review = parse_failed or (parse and overall < get_settings().confidence_threshold)
+    # Status policy: Error ONLY when we couldn't match the hauler ID.
+    # Any other case (low confidence, missing line items, etc.) still gets
+    # Auto-Processed -- AP team has the vendor link and the email open in Gmail
+    # to investigate further if needed.
     matched = plan["vendor"].get("matched", False)
-    if not matched:
-        status = "Error"
-    elif needs_review:
-        status = "Pending Review"
-    else:
-        status = "Auto-Processed"
+    status = "Auto-Processed" if matched else "Error"
     extra_tag = "PAST_DUE" if email_type == "past_due" else ("MISSING_CARD" if email_type == "missing_card" else "")
     if matched:
         rule = plan["vendor"].get("rule", "")
@@ -206,6 +262,12 @@ def build_plan_for_email(filename: str) -> dict[str, Any]:
     plan["method"] = "POST"
     plan["endpoint"] = f"{get_settings().zoho_api_url}/crm/v6/{get_settings().zoho_module_ap_emails}"
     return plan
+
+
+def build_plan_for_email(filename: str) -> dict[str, Any]:
+    """Build plan by reading a .eml file from tests/emails/."""
+    fetched = parse_eml(EMAIL_DIR / filename)
+    return build_plan_for_fetched(fetched, filename)
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +334,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--execute", action="store_true",
                     help="after confirming, actually POST each plan to Zoho")
+    ap.add_argument("--gmail", type=int, default=0, metavar="N",
+                    help="Fetch N fresh emails directly from Gmail instead of reading "
+                         ".eml files. Skips emails whose Hauler_Invoice_Number already "
+                         "exists in AP_Emails (dedup).")
+    ap.add_argument("--query", default="newer_than:7d",
+                    help="Gmail search query (used with --gmail). Default: newer_than:7d")
     args = ap.parse_args()
 
     settings = get_settings()
@@ -302,15 +370,47 @@ def main() -> int:
     banner("BUILDING PER-EMAIL PLANS (classify + parse + match + payload)")
     plans: list[dict[str, Any]] = []
     t0 = time.time()
-    for i, fname in enumerate(EMAILS, 1):
-        print(f"[{i}/{len(EMAILS)}] {fname[:70]}...")
-        plan = build_plan_for_email(fname)
-        # validate planned payload + pre-flight check the vendor lookup id
-        if plan.get("payload"):
-            plan["validation_issues"] = validate_payload(plan["payload"], schema)
-            hid = plan["payload"].get("Hauler_Name")
-            plan["vendor_verified_name"] = verify_vendor_id(hid) if hid else "<unset>"
-        plans.append(plan)
+
+    if args.gmail:
+        # GMAIL MODE: fetch N fresh messages directly via API
+        from src import google_clients
+        print(f"Fetching {args.gmail} message(s) from Gmail (query: {args.query!r})...")
+        mids = google_clients.list_message_ids(args.query, max_results=args.gmail)
+        if not mids:
+            print(f"No messages match the query."); return 0
+        print(f"Got {len(mids)} message id(s)\n")
+        for i, mid in enumerate(mids, 1):
+            print(f"[{i}/{len(mids)}] fetching id={mid}...")
+            fetched = google_clients.fetch_email(mid)
+            plan = build_plan_for_fetched(fetched, f"gmail:{mid}")
+            if plan.get("payload"):
+                # dedup check by invoice number
+                inv = plan["payload"].get("Hauler_Invoice_Number")
+                existing = zoho_client.search_ap_email_by_invoice_number(inv) if inv else None
+                if existing:
+                    plan["skipped_reason"] = f"duplicate -- AP_Emails {existing} already has Hauler_Invoice_Number={inv}"
+                    plan["payload"] = None
+                else:
+                    plan["validation_issues"] = validate_payload(plan["payload"], schema)
+                    hid = plan["payload"].get("Hauler_Name")
+                    plan["vendor_verified_name"] = verify_vendor_id(hid) if hid else "<unset>"
+            plans.append(plan)
+    else:
+        # .EML MODE: read files from tests/emails/
+        emails = discover_emails()
+        if not emails:
+            print(f"No .eml files found in {EMAIL_DIR}/. Drop emails there and re-run, "
+                  f"or use --gmail N to fetch from Gmail.")
+            return 0
+        print(f"Found {len(emails)} .eml file(s) in {EMAIL_DIR}/\n")
+        for i, fname in enumerate(emails, 1):
+            print(f"[{i}/{len(emails)}] {fname[:70]}...")
+            plan = build_plan_for_email(fname)
+            if plan.get("payload"):
+                plan["validation_issues"] = validate_payload(plan["payload"], schema)
+                hid = plan["payload"].get("Hauler_Name")
+                plan["vendor_verified_name"] = verify_vendor_id(hid) if hid else "<unset>"
+            plans.append(plan)
     print(f"  -- planning took {time.time()-t0:.1f}s\n")
 
     # Per-email reports
@@ -368,6 +468,51 @@ def main() -> int:
             rid = zoho_client.create_record(settings.zoho_module_ap_emails, p["payload"])
             print(f"  [{i}] OK  id={rid}  ({p['filename']})")
             succeeded += 1
+            # Attach the original PDF / images to the record
+            fetched = p.get("_fetched") or parse_eml(EMAIL_DIR / p["filename"])
+            for att in fetched.attachments:
+                mime = (att.mime_type or "").lower()
+                name = (att.filename or "").lower()
+                if not (mime == "application/pdf" or name.endswith(".pdf")
+                        or mime.startswith("image/")):
+                    continue
+                aid = zoho_client.attach_file(
+                    settings.zoho_module_ap_emails, rid,
+                    att.filename, att.mime_type or "application/pdf", att.data,
+                )
+                print(f"        attached {att.filename!r} -> {aid}")
+
+            # Spec §4 Stage 4: create Hauler_Payments record for actionable triggers.
+            cls = p.get("classification") or {}
+            email_type = cls.get("email_type")
+            is_urgent = bool(cls.get("is_urgent"))
+            sender_type = cls.get("sender_type")
+            should_hp = (
+                (email_type == "missing_card") or
+                (email_type == "past_due" and (is_urgent or sender_type == "real_person")) or
+                (email_type == "invoice" and is_urgent)
+            )
+            if should_hp and p["payload"].get("Hauler_Name"):
+                # Fetch back the AP_Emails Name for the link (e.g. "APE-0098").
+                ap_name = None
+                try:
+                    nr = zoho_client._api("GET", f"/crm/v6/AP_Emails/{rid}", params={"fields": "Name"})
+                    if nr.status_code == 200:
+                        ap_name = (nr.json().get("data") or [{}])[0].get("Name")
+                except Exception:
+                    pass
+                hp_id = zoho_client.create_hauler_payment(
+                    hauler_vendor_id=p["payload"]["Hauler_Name"],
+                    invoice_number=p["payload"].get("Hauler_Invoice_Number"),
+                    ap_email_record_name=ap_name,
+                    amount=p["payload"].get("Amount_Due"),
+                    priority=zoho_client.hauler_payments_priority(email_type, is_urgent),
+                    source=zoho_client.hauler_payments_source(is_urgent),
+                    email_content=fetched.cleaned_body[:8000],
+                )
+                print(f"        Hauler_Payments record created: {hp_id} (trigger: "
+                      f"{email_type}{' + urgent' if is_urgent else ''}"
+                      f"{' + real_person' if sender_type == 'real_person' else ''})")
         except Exception as exc:
             print(f"  [{i}] FAIL  {exc}  ({p['filename']})")
             failed += 1

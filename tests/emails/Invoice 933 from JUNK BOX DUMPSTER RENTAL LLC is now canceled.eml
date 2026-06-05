@@ -1,0 +1,154 @@
+Delivered-To: ap@primedumpster.com
+Received: by 2002:a05:612c:4c16:b0:59e:2dd9:7556 with SMTP id mo22csp2046062vqb;
+        Mon, 11 May 2026 11:50:47 -0700 (PDT)
+X-Received: by 2002:ad4:5ca7:0:b0:8ad:7a3e:5c2d with SMTP id 6a1803df08f44-8bf43220eafmr229783996d6.31.1778525447594;
+        Mon, 11 May 2026 11:50:47 -0700 (PDT)
+ARC-Seal: i=1; a=rsa-sha256; t=1778525447; cv=none;
+        d=google.com; s=arc-20240605;
+        b=GpQlGdkdqXtjApwAr833V+ZxGsKxceO9Kyq7f5qySB8JDWdEX1JrilcVtAV/qrrkdz
+         kt2gRr0wO0VIcIcyzAKgHyKbt5S9Qv36WbvXkfqk2DeyKs7h+SV1Br6GIVGvPRjAIbTv
+         iMD/ndVoOK0xMj3AXa0Z24B+p3vnPUUGChIyGz+4cULP3VXbg0EeSb9G1BkaWQz6JEHc
+         NtoTGZV7Nja5a0g6BAn86MgiasGP2lAV9iZ0ZHI9gRLBhMOAozmRoKt0QvTITSlT4MTV
+         gbSjm9pZJfE2IR5qcX/qS9JyGonFUPMlKYw1QTfAFOeTv5wAGoZKJ96LX+FHdBoQ40ke
+         SRQg==
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20240605;
+        h=subject:date:reply-to:to:from:mime-version:dkim-signature
+         :message-id;
+        bh=WEAcZENMC/69YuALYN1VOMSA64fWOWKb3zDY65FGLmM=;
+        fh=9kTJLKpcdgGFOiiH087uynzHcV8oLi1YwEgBuc3uJpo=;
+        b=BWCyvU9xb5vR2NvOolw2INgBJ4xsBlQ1KSwSJhxPsez0tJPpwxMWSeuIqwWEwJnpU8
+         htrqeZQUbG4P2xsmV5+vGGJlMtHrYiajN+YahxriRyNTKAI41pZfWvRCEBowz3kEgxmC
+         BPEnAq/yQbCnIi1ZFGZLscAfKzRseO3qiNG6UjGBiaPzxaNfciFMtKz9vgF2i3txTqzf
+         n4WehITouiNsoM754JXfqmbCOrpSQKQpP67fA89gPkXODOhAG+PZPbt1qUzzNABq97Yw
+         ciSpia6RUlmZsgUqI3RKNb77OtMym0htRCRGhxh0w/nhrU6iFpi3zLcAwxwOWkO1gitm
+         Y1Yg==;
+        dara=google.com
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@authorize.net header.s=tzportal header.b=BJNjREqH;
+       spf=pass (google.com: domain of invoice@authorize.net designates 198.241.207.203 as permitted sender) smtp.mailfrom=invoice@authorize.net;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=authorize.net
+Return-Path: <invoice@authorize.net>
+Received: from tzportal12.visa.com (tzportal12.visa.com. [198.241.207.203])
+        by mx.google.com with ESMTPS id 6a1803df08f44-8b53d929d68si390047246d6.576.2026.05.11.11.50.47
+        for <ap@primedumpster.com>
+        (version=TLS1_2 cipher=ECDHE-ECDSA-CHACHA20-POLY1305 bits=256/256);
+        Mon, 11 May 2026 11:50:47 -0700 (PDT)
+Received-SPF: pass (google.com: domain of invoice@authorize.net designates 198.241.207.203 as permitted sender) client-ip=198.241.207.203;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@authorize.net header.s=tzportal header.b=BJNjREqH;
+       spf=pass (google.com: domain of invoice@authorize.net designates 198.241.207.203 as permitted sender) smtp.mailfrom=invoice@authorize.net;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=authorize.net
+Message-ID: <6a022507.0c0a0220.309370.8523SMTPIN_ADDED_MISSING@mx.google.com>
+DKIM-Signature: v=1; a=rsa-sha256; c=simple/simple;
+  d=authorize.net; i=@authorize.net; q=dns/txt;
+  s=tzportal; t=1778525447; x=1810061447;
+  h=mime-version:from:to:reply-to:date:subject;
+  bh=WEAcZENMC/69YuALYN1VOMSA64fWOWKb3zDY65FGLmM=;
+  b=BJNjREqH/uT4PFB3x9E7KrsvKIo+mMYCXnFdgVjcDcyCNihjveavRWIX
+   mGcJNICXc10a5oVuDnYOD4T9ESEhNtay+roMtKimajhvjRQ40J1s/UBJh
+   dNfqEqIvcoJASMqQwdNAq/K7rcj7j0zx/yJu8cUZ5JsF6uhuCIRf+DVod
+   DIZdgT5NbtLedwGbpsjNIT3A0xTyavDbLtzYZfrc5/tkCSWN/TdvVzt/I
+   5mIF87dsGlGAPky7/g6T96oooZiQSTje8aQw+g/vykKYRlUbNj3QL/4Vl
+   SKKrzxRjfWgZcG2nDDbG0yHQcBwUA19QoPHC8qWjuXSO7sg76sTtSkSMm
+   g==;
+X-CSE-ConnectionGUID: T1k6aNFHSCysoGQCfg0SZA==
+X-CSE-MsgGUID: kx+ixjemQz2vC/bnmaxNKQ==
+MIME-Version: 1.0
+From: "JUNK BOX DUMPSTER RENTAL LLC" <invoice@authorize.net>
+To: ap@primedumpster.com
+Reply-To: "JUNK BOX DUMPSTER RENTAL LLC" <white.leelw@gmail.com>
+Date: 11 May 2026 18:50:47 +0000
+Subject: Invoice 933 from JUNK BOX DUMPSTER RENTAL LLC is now canceled
+Content-Type: multipart/alternative;
+ boundary=--boundary_1496_27b2aa31-1c7b-4acc-8b8f-c43b4826c268
+
+
+----boundary_1496_27b2aa31-1c7b-4acc-8b8f-c43b4826c268
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: quoted-printable
+
+Hello Prime dumpster Accounts Receivable,JUNK BOX DUMPSTER RENTAL=
+ LLC has canceled this invoice.Thank you.JUNK BOX DUMPSTER RENTAL=
+ LLC1102 E 55TH STTACOMA WA, 98404(253)344-0337
+----boundary_1496_27b2aa31-1c7b-4acc-8b8f-c43b4826c268
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PCFET0NUWVBFIGh0bWw+PGh0bWwgbGFuZz0iZW4iPg0KICA8aGVhZD4NCiAgICAgICAg
+PG1ldGEgaHR0cC1lcXVpdj0iQ29udGVudC1UeXBlIiBjb250ZW50PSJ0ZXh0L2h0bWw7
+IGNoYXJzZXQ9VVRGLTgiPg0KICAgIDx0aXRsZT48L3RpdGxlPg0KICAgIDxzdHlsZT4K
+ICAgICAgICAgIGE6dmlzaXRlZCB7Y29sb3I6IHdoaXRlO30KICAgICAgICAgIGE6bGlu
+ayB7Ym94LXNpemluZzogYm9yZGVyLWJveDtkaXNwbGF5OmJsb2NrO3RleHQtZGVjb3Jh
+dGlvbjpub25lO30KICAgICAgICA8L3N0eWxlPg0KICA8L2hlYWQ+DQogIDxib2R5IHN0
+eWxlPSJtYXJnaW46IDA7Zm9udC1mYW1pbHk6ICdTZWdvZSBVSSc7Zm9udC1zaXplOiAx
+NnB4O2ZvbnQtd2VpZ2h0OiBub3JtYWw7Y29sb3I6ICMzMzMzMzM7cGFkZGluZy10b3A6
+IDEwcHg7Ij4NCiAgICA8dGFibGUgd2lkdGg9IjEwMCUiIGJvcmRlcj0iMCIgY2VsbHNw
+YWNpbmc9IjAiIGNlbGxwYWRkaW5nPSIwIj4NCiAgICAgIDx0cj4NCiAgICAgICAgPHRk
+IGFsaWduPSJjZW50ZXIiPg0KICAgICAgICAgIDxkaXYgc3R5bGU9Im1hcmdpbjphdXRv
+O3dpZHRoOiA4MCU7bWF4LXdpZHRoOiA4NjVweDttaW4td2lkdGg6IDM1MHB4O2NvbG9y
+OiAjMzMzMzMzO2JhY2tncm91bmQtY29sb3I6ICNmZmZmZmY7dGV4dC1hbGlnbjogY2Vu
+dGVyO2JvcmRlci1jb2xvcjogIzM1N2ViZDtwYWRkaW5nOiAyMXB4IDMwcHggMzBweCAz
+MHB4O2ZvbnQtZmFtaWx5OiAnU2Vnb2UgVUknO2ZvbnQtc2l6ZTogMTZweDsiPg0KICAg
+ICAgICAgICAgPHRhYmxlIGJvcmRlcj0iMCIgd2lkdGg9IjEwMCUiIGNlbGxwYWRkaW5n
+PSIwIiBjZWxsc3BhY2luZz0iMCIgYWxpZ249ImxlZnQiIHZhbGlnbj0iYm90dG9tIj4N
+CiAgICAgICAgICAgICAgPHRyPg0KICAgICAgICAgICAgICAgIDx0ZCBhbGlnbj0iY2Vu
+dGVyIj4NCiAgICAgICAgICAgICAgICAgIDx0YWJsZSBib3JkZXI9IjAiIHN0eWxlPSJi
+YWNrZ3JvdW5kLWNvbG9yOiB3aGl0ZTtwYWRkaW5nOjUwcHggNTBweCAxMDBweCA1MHB4
+Ij4NCiAgICAgICAgICAgICAgICAgICAgPHRyPg0KICAgICAgICAgICAgICAgICAgICAg
+IDx0ZCBhbGlnbj0iY2VudGVyIj4NCiAgICAgICAgICAgICAgICAgICAgICAgIDx0YWJs
+ZSBjZWxscGFkZGluZz0iMCIgY2VsbHNwYWNpbmc9IjAiPg0KICAgICAgICAgICAgICAg
+ICAgICAgICAgICA8dGJvZHk+DQogICAgICAgICAgICAgICAgICAgICAgICAgICAgPHRy
+Pg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPHRkIGFsaWduPSJjZW50ZXIi
+Pg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8dGFibGUgYm9yZGVyPSIw
+IiB3aWR0aD0iMTAwJSIgY2VsbHBhZGRpbmc9IjAiIGNlbGxzcGFjaW5nPSIwIiB2YWxp
+Z249InRvcCI+DQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPHRyIHZh
+bGlnbj0iYm90dG9tIj4NCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg
+IDx0ZCBzdHlsZT0idGV4dC1hbGlnbjpsZWZ0O3BhZGRpbmc6IDVweCAwcHggMjVweCAw
+cHg7Zm9udC1mYW1pbHk6ICdTZWdvZSBVSSc7Zm9udC1zaXplOiAxNnB4O2ZvbnQtd2Vp
+Z2h0OiBub3JtYWw7Y29sb3I6ICMzMzMzMzM7IiBub3dyYXA+SGVsbG8gUHJpbWUgZHVt
+cHN0ZXIgQWNjb3VudHMgUmVjZWl2YWJsZSw8L3RkPg0KICAgICAgICAgICAgICAgICAg
+ICAgICAgICAgICAgICAgIDwvdHI+DQogICAgICAgICAgICAgICAgICAgICAgICAgICAg
+ICAgICAgPHRyPg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPHRk
+IHZhbGlnbj0iYm90dG9tIiBzdHlsZT0idGV4dC1hbGlnbjpsZWZ0O3BhZGRpbmc6IDBw
+eCAwcHggMzBweCAwcHg7IGZvbnQtZmFtaWx5OiAnU2Vnb2UgVUknO2ZvbnQtc2l6ZTog
+MTZweDtmb250LXdlaWdodDogbm9ybWFsO2NvbG9yOiAjMzMzMzMzOyI+SlVOSyBCT1gg
+RFVNUFNURVIgUkVOVEFMIExMQyBoYXMgY2FuY2VsZWQgdGhpcyBpbnZvaWNlLjwvdGQ+
+DQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPC90cj4NCiAgICAgICAg
+ICAgICAgICAgICAgICAgICAgICAgICAgICA8dHI+DQogICAgICAgICAgICAgICAgICAg
+ICAgICAgICAgICAgICAgICA8dGQgdmFsaWduPSJib3R0b20iIHN0eWxlPSJ0ZXh0LWFs
+aWduOmxlZnQ7cGFkZGluZzogMHB4IDBweCA1NXB4IDBweDsgZm9udC1mYW1pbHk6ICdT
+ZWdvZSBVSSc7Zm9udC1zaXplOiAxNnB4O2ZvbnQtd2VpZ2h0OiBub3JtYWw7Y29sb3I6
+ICMzMzMzMzM7Ij5UaGFuayB5b3UuPC90ZD4NCiAgICAgICAgICAgICAgICAgICAgICAg
+ICAgICAgICAgICA8L3RyPg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8
+L3RhYmxlPg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgPC90ZD4NCiAgICAg
+ICAgICAgICAgICAgICAgICAgICAgICA8L3RyPg0KICAgICAgICAgICAgICAgICAgICAg
+ICAgICAgIDx0cj4NCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIDx0ZCB2YWxp
+Z249ImJvdHRvbSIgc3R5bGU9InRleHQtYWxpZ246Y2VudGVyO3BhZGRpbmc6IDUwcHgg
+MHB4IDEwcHggMHB4OyBmb250LWZhbWlseTogJ1NlZ29lIFVJJztmb250LXNpemU6IDE2
+cHg7Zm9udC13ZWlnaHQ6IG5vcm1hbDtjb2xvcjogIzMzMzMzMzsiPkpVTksgQk9YIERV
+TVBTVEVSIFJFTlRBTCBMTEM8L3RkPg0KICAgICAgICAgICAgICAgICAgICAgICAgICAg
+IDwvdHI+DQogICAgICAgICAgICAgICAgICAgICAgICAgICAgPHRyPg0KICAgICAgICAg
+ICAgICAgICAgICAgICAgICAgICAgPHRkIHZhbGlnbj0iYm90dG9tIiBzdHlsZT0idGV4
+dC1hbGlnbjpjZW50ZXI7cGFkZGluZzogMHB4IDBweCAxMHB4IDBweDsgZm9udC1mYW1p
+bHk6ICdTZWdvZSBVSSc7Zm9udC1zaXplOiAxNnB4O2ZvbnQtd2VpZ2h0OiBub3JtYWw7
+Y29sb3I6ICMzMzMzMzM7Ij4xMTAyIEUgNTVUSCBTVDwvdGQ+DQogICAgICAgICAgICAg
+ICAgICAgICAgICAgICAgPC90cj4NCiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8
+dHI+DQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICA8dGQgdmFsaWduPSJib3R0
+b20iIHN0eWxlPSJ0ZXh0LWFsaWduOmNlbnRlcjtwYWRkaW5nOiAwcHggMHB4IDEwcHgg
+MHB4OyBmb250LWZhbWlseTogJ1NlZ29lIFVJJztmb250LXNpemU6IDE2cHg7Zm9udC13
+ZWlnaHQ6IG5vcm1hbDtjb2xvcjogIzMzMzMzMzsiPlRBQ09NQSBXQSwgOTg0MDQ8L3Rk
+Pg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgIDwvdHI+DQogICAgICAgICAgICAg
+ICAgICAgICAgICAgICAgPHRyPg0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg
+PHRkIHZhbGlnbj0iYm90dG9tIiBzdHlsZT0idGV4dC1hbGlnbjpjZW50ZXI7cGFkZGlu
+ZzogMHB4IDBweCAxMHB4IDBweDsgZm9udC1mYW1pbHk6ICdTZWdvZSBVSSc7Zm9udC1z
+aXplOiAxNnB4O2ZvbnQtd2VpZ2h0OiBub3JtYWw7Y29sb3I6ICMzMzMzMzM7Ij4oMjUz
+KTM0NC0wMzM3PC90ZD4NCiAgICAgICAgICAgICAgICAgICAgICAgICAgICA8L3RyPg0K
+ICAgICAgICAgICAgICAgICAgICAgICAgICA8L3Rib2R5Pg0KICAgICAgICAgICAgICAg
+ICAgICAgICAgPC90YWJsZT4NCiAgICAgICAgICAgICAgICAgICAgICA8L3RkPg0KICAg
+ICAgICAgICAgICAgICAgICA8L3RyPg0KICAgICAgICAgICAgICAgICAgPC90YWJsZT4N
+CiAgICAgICAgICAgICAgICA8L3RkPg0KICAgICAgICAgICAgICA8L3RyPg0KICAgICAg
+ICAgICAgPC90YWJsZT4NCiAgICAgICAgICA8L2Rpdj4NCiAgICAgICAgPC90ZD4NCiAg
+ICAgIDwvdHI+DQogICAgPC90YWJsZT4NCiAgPC9ib2R5Pg0KPC9odG1sPg==
+----boundary_1496_27b2aa31-1c7b-4acc-8b8f-c43b4826c268--
+
+
