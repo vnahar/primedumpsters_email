@@ -1,4 +1,15 @@
-"""OpenAI calls: classify (text) + parse_document (multimodal PDF/image)."""
+"""Single multimodal call: classify + extract in one round-trip.
+
+Earlier versions ran classify (text only, gpt-mini) then parse (multimodal, gpt-full).
+Two calls meant the classifier couldn't see the PDF, so opaque forwards landed
+as "other" even when the attached PDF clearly said "invoice". It also forced
+brittle override logic downstream (parser's document_type overriding classifier's
+email_type, etc).
+
+The merged call gives the model full context — every signal it might need —
+and asks for every field in one JSON response. Simpler code path, no overrides,
+one source of truth.
+"""
 from __future__ import annotations
 
 import base64
@@ -16,91 +27,83 @@ from .google_clients import Attachment
 
 log = logging.getLogger(__name__)
 
-CLASSIFY_SYSTEM = """\
-You are an AP triage assistant for a dumpster rental brokerage.
-Classify the email below, detect urgency, and extract identifying info
-that downstream automation will need.
-
+ANALYZE_SYSTEM = """\
+You are an accounts-payable triage + extraction assistant for Prime Dumpster,
+Inc. — a dumpster rental brokerage that pays "haulers" (waste, porta-potty,
+and fencing vendors). You receive one email: subject, sender, body, every PDF
+(rendered page-by-page as images), and every image attachment. Return ONE
+JSON object that both classifies the email AND extracts every structured
+field downstream automation needs.
+ 
+==== HOW TO DECIDE — read this first ====
+Most emails are routine: a hauler sends a standard invoice as a PDF.
+For these: email_type="invoice", extract the fields, done.
+ 
+The special rules below (forwards, payment-required quotes, past-due,
+missing-card, multi-amount documents) apply ONLY when their specific signal
+is explicitly present in the email or document. Never stretch a special-case
+rule to cover an ordinary email.
+ 
+DEFAULT RULE: an attached billing document with no explicit overriding
+signal is email_type="invoice".
+ 
+Precedence of evidence, strongest to weakest:
+  1. THE ATTACHED DOCUMENT (PDF/image). It is what the hauler actually sent
+     and is the source of truth for email_type, document_type, hauler
+     identity, totals, and dates.
+  2. THE EMAIL BODY — used if present, adds clarifying facts (card
+     declined, account past due, payment already made).
+  3. THE EMAIL SUBJECT — weakest. A subject like "Receipt for your payment"
+     can wrap an attached invoice. Never let the subject override the
+     document.
+ 
+==== FORWARDED EMAILS ====
+If the body contains a forwarding marker ("---------- Forwarded message
+---------", "Begin forwarded message", an Fwd:/FW: chain), the email was
+forwarded by Prime Dumpster staff. Everything at the TOP of the body —
+signature, name, contact info — belongs to the forwarder (Prime Dumpster),
+NOT the hauler. The real hauler is in the forwarded portion below the fold
+and/or in the attached document. Never extract any @primedumpster.com
+identity as the hauler; Prime Dumpster is the customer, never the vendor.
+ 
 Return ONLY valid JSON in this exact schema:
-
+ 
 {
-  "email_type": "hauler_agreement" | "invoice" | "credit_memo" | "statement"
-              | "receipt" | "past_due" | "missing_card" | "paid_confirmation"
-              | "other",
+  // ---- ROUTING ----
+  "email_type": "invoice" | "credit_memo" | "statement" | "receipt"
+              | "past_due" | "missing_card" | "paid_confirmation"
+              | "hauler_agreement" | "other",
   "email_type_confidence": number,
   "sender_type": "automated" | "real_person",
   "is_urgent": boolean,
   "urgency_reason": string,
-  "hauler_name": string,
-  "referenced_invoice_number": string,
-  "summary": string
-}
-
-Type definitions:
-- hauler_agreement: a new vendor contract, onboarding form, service agreement
-- invoice: a bill for services rendered, requesting payment
-- credit_memo: a refund, credit, negative invoice, or adjustment
-- statement: a periodic account summary listing multiple invoices/charges
-- receipt: confirmation that a payment was received by the vendor
-- past_due: overdue payment notice (may or may not contain a threat)
-- missing_card: vendor flags missing/failed/expired payment info
-- paid_confirmation: confirmation that a specific invoice is paid in full
-- other: anything that doesn't fit
-
-Sender_type:
-- automated: no-reply address, templated body, generic subject, no named sender
-- real_person: named sender, personalized subject, plain-language body,
-  business-hours timing
-
-Urgency criteria -- set is_urgent to TRUE only if BOTH:
-  1. sender_type == "real_person", AND
-  2. The hauler explicitly threatens at least one of: stop of service,
-     account suspension, hold on new orders, service interruption.
-
-Generic dunning ("payment is past due", "please remit"), automated reminders,
-and routine collection language are NOT urgent. If unsure, set is_urgent to false.
-
-If is_urgent is true, urgency_reason must briefly quote or paraphrase the
-specific threat. Otherwise urgency_reason is "".
-
-hauler_name: extract the hauler/vendor company name. Prefer sender domain or signature.
-If unknown, return "".
-
-referenced_invoice_number: if a specific invoice number is mentioned in the body
-(e.g. "Your payment for INV-12345 failed"), return it. Otherwise "".
-
-Return only the JSON object.
-"""
-
-PARSE_SYSTEM = """\
-You are an accounts-payable assistant for a dumpster rental brokerage.
-Extract structured data from the attached hauler document.
-
-A single document may contain MULTIPLE billable line items -- e.g. a rental charge
-plus an overage charge plus a fuel surcharge, all on one invoice. Extract each
-line item separately so each can be reconciled independently.
-
-The document may arrive as a PDF, as one or more images, or as text in the email body.
-If multiple images or pages are provided, read them all together -- they represent
-a single multi-page document.
-
-Return ONLY valid JSON matching this exact schema:
-
-{
-  "is_invoice_or_credit_memo": boolean,
+  "summary": string,                             // 1-3 sentences, no fluff
+ 
+  // ---- DOCUMENT ----
   "document_type": "invoice" | "credit_memo" | "statement" | "receipt" | "other",
   "service_type": "dumpster" | "porta_potty" | "fencing" | "unknown",
+ 
+  // ---- HAULER ----
   "hauler": {
     "name_as_printed": string,
     "name_normalized": string,
-    "address": {"city": string, "state": string, "zip": string,
-                "street": string, "confidence": number},
+    "address": {"street": string, "city": string, "state": string,
+                "zip": string, "confidence": number},
+    "addresses": [
+      {"label": "header|footer|remit_to|service|billing|other",
+       "street": string, "city": string, "state": string, "zip": string}
+    ],
     "email": string,
+    "emails": [string],
     "phone": string,
+    "phones": [string],
     "website": string,
     "confidence": number
   },
+ 
+  // ---- INVOICE/DOC FIELDS ----
   "vendor_invoice_number": {"value": string, "confidence": number},
+  "referenced_invoice_number": string,
   "service_address_zip": {"value": string, "confidence": number, "source": string},
   "bill_date": {"value": string, "confidence": number},
   "due_date": {"value": string, "confidence": number},
@@ -111,103 +114,190 @@ Return ONLY valid JSON matching this exact schema:
   "total_amount": {"value": number, "currency": string, "confidence": number},
   "payment_methods_listed": string,
   "hauler_payment_link": string,
-  "referenced_invoice_number": string,
+ 
+  // ---- AP DECISIONS ----
+  "amount_due": number,
+  "mark_invoice_as": "Paid" | "Unpaid" | "",
+ 
+  // ---- TYPE-SPECIFIC ----
   "statement_fields": {
-    "statement_number": string,
-    "balance_due": number,
-    "statement_date": string
+    "statement_number": string, "balance_due": number, "statement_date": string
   },
   "receipt_fields": {
-    "receipt_number": string,
-    "transaction_reference_number": string,
+    "receipt_number": string, "transaction_reference_number": string,
     "check_or_ach_number": string,
     "credit_card_type": "Visa" | "MasterCard" | "Amex" | "Discovery" | "",
-    "last_four_credit_card": string,
-    "payment_date": string,
-    "amount_paid": number
+    "last_four_credit_card": string, "payment_date": string, "amount_paid": number
   },
-  "notes": string,
+ 
+  "notes": string,                               // anything else AP should know
   "overall_confidence": number,
-  "uncertain_fields": [string]
+  "uncertain_fields": [string]                   // fields with confidence < 0.85
 }
-
-Required: hauler.name_as_printed, vendor_invoice_number.value, service_address_zip.value,
-bill_date.value, due_date.value, service_type, document_type, line_items (>=1),
-total_amount.value.
-
-Rules:
-1. LINE ITEMS: each separately-billable charge is its own line_item:
-   - "Rental 7 days" -> one line item
-   - "Overage tonnage (1.2 tons over)" -> separate line item, is_overage=true
-   - "Fuel surcharge" -> separate line item
-   - "Environmental fee" -> separate line item
-   - Combine purely cosmetic sub-lines (e.g. "Rental" + "Rental tax") into one.
-   - Sum of all line_items[].amount should equal total_amount.value.
-2. DESCRIPTION_NORMALIZED: short snake_case identifier from:
-   rental | overage | delivery | pickup | fuel_surcharge | environmental_fee
-   | administrative_fee | tax | credit | other
-3. SERVICE TYPE: dumpster (roll-off, container); porta_potty (portable toilet,
-   restroom trailer); fencing (temp fencing). unknown only if genuinely indeterminable.
-4. IS_OVERAGE: true only for dumpster overage line items. Non-dumpster -> always false.
-5. CREDIT MEMO vs INVOICE: document_type="credit_memo" if refund/credit/adjustment
-   language. Amounts are POSITIVE numbers (the credit amount). referenced_invoice_number
-   = the original invoice being credited.
-6. AMOUNTS: numbers only, no symbols/commas (1234.56 not "$1,234.56").
-7. DATES: MM/DD/YYYY. Partial/absent -> null.
-8. SERVICE ADDRESS ZIP: prefer the ZIP at the service/delivery address. For multi-site
-   invoices use the first service line's ZIP and note source. 5-digit or 9-digit OK.
-9. HAULER NAME NORMALIZATION: strip suffixes (Inc., LLC, Corp.), normalize punctuation
-   and casing. "A.B.C. Waste, LLC" -> "ABC Waste".
-9a. HAULER ADDRESS: the hauler's own business address as printed in the invoice
-    header / contact block / footer (NOT the customer service / delivery address).
-    State is 2-letter USPS code; zip is 5-digit or 9-digit. If absent, leave the
-    fields blank with confidence 0.
-9b. HAULER CONTACT INFO (high-precision matching signals):
-    - email: the hauler's own contact email printed on the invoice (header, footer,
-      "Questions? email billing@haulercompany.com"). NOT the customer's email or
-      the SaaS notifier (intuit, servicecore). If absent, leave blank.
-    - phone: the hauler's phone number printed on the invoice. Format as digits
-      only (strip spaces, dashes, parens). If absent, leave blank.
-    - website: the hauler's own website printed on the invoice (e.g.
-      "www.bwisanitation.com"). Strip http(s):// prefix. If absent, leave blank.
-10. CONFIDENCE per field, 0-1. Any field below 0.85 -> uncertain_fields.
-    overall_confidence = minimum across required fields.
-11. DOCUMENT TYPE BRANCHES:
-    - invoice: bill for services rendered. Fill line_items + total_amount.
-      is_invoice_or_credit_memo = true.
-    - credit_memo: refund / credit / adjustment. Amounts POSITIVE. line_items + total_amount.
-      is_invoice_or_credit_memo = true.
-    - statement: periodic account summary listing multiple invoices/charges.
-      is_invoice_or_credit_memo = false.
-      Populate statement_fields.statement_number (e.g. "STMT-3532-0", or just the
-      document/account number printed at top), statement_fields.balance_due
-      (the current outstanding balance, NOT a per-line amount), and
-      statement_fields.statement_date.
-      Also populate total_amount.value with the balance_due so the AP_Emails
-      record's Amount_Due reflects what's owed.
-      Leave line_items empty UNLESS the statement lists individual unpaid invoices
-      worth capturing -- in that case include each invoice as a line item.
-      due_date can be the statement's "pay by" date if printed.
-    - receipt: confirmation that a payment was received.
-      is_invoice_or_credit_memo = false.
-      Populate receipt_fields with whatever payment metadata appears:
-      receipt_number, transaction_reference_number, check_or_ach_number,
-      credit_card_type (one of: Visa, MasterCard, Amex, Discovery -- or "" if not card),
-      last_four_credit_card (4-digit string), payment_date, amount_paid.
-      total_amount.value = amount_paid for consistency.
-      vendor_invoice_number = the original invoice that was paid, if shown.
-    - other: anything that doesn't fit. Only fill notes + hauler info.
-
-12. Multiple distinct invoices in one PDF: set notes to "MULTIPLE_INVOICES: <N>"
-    and extract from the first only.
-13. DO NOT INVENT VALUES. Missing required field -> null value, 0 confidence,
-    list in uncertain_fields. Leave statement_fields / receipt_fields empty
-    object {} when not applicable.
-
+ 
+==== email_type definitions ====
+Classify from the attached document first. Use the body only when there is
+no attachment or to disambiguate which attached document is primary.
+ 
+- invoice: any document that obligates Prime Dumpster to pay an amount.
+  The test is: "Will Prime Dumpster pay this amount?" If yes -> invoice,
+  regardless of the document's printed label (Invoice, Bill, Order, Quote,
+  Proposal, Agreement). This includes quotes/orders/agreements that require
+  payment to proceed (deposit due, balance due to reserve, sign-and-pay to
+  confirm). It stays "invoice" even when the printed Amount Due is $0
+  (then amount_due=0 and mark_invoice_as="Paid").
+  A purely informational quote or estimate with no payment request is "other".
+- credit_memo: refund, credit, negative invoice, or adjustment document.
+- statement: periodic account summary listing multiple invoices/charges.
+- receipt: a payment notification confirming money ALREADY moved — processor
+  or accounting-software auto-receipts in the body, or an attached receipt
+  document. No new payable is created.
+- past_due: an overdue-payment NOTICE (dunning / collection letter), whether
+  or not it threatens service. An invoice copy stamped or labeled "PAST DUE"
+  counts — the AP action differs from a fresh invoice.
+- missing_card: the vendor reports missing / failed / declined / expired
+  payment info, with or without an attached invoice. "Update the card" is
+  the AP action and takes precedence over invoice handling.
+- paid_confirmation: a human-written note confirming a specific invoice was
+  paid; no invoice document attached.
+- hauler_agreement: new vendor contract, onboarding form, or service
+  agreement with no payment due.
+- other: anything that doesn't fit.
+ 
+==== Combination rules — apply ONLY on an explicit signal ====
+  invoice attached + body reports card decline/failure/expiry -> missing_card
+  invoice attached + doc or body explicitly says past due     -> past_due
+  invoice attached + body says it has been paid               -> invoice (mark Paid)
+  invoice attached + printed Amount Due is $0                 -> invoice (mark Paid)
+  no attachment + automated payment notification              -> receipt
+  no attachment + human note that a payment posted            -> paid_confirmation
+ 
+NOT special signals (these stay plain "invoice"):
+  - "Payment due upon receipt", "Net 30", or any standard payment terms
+    are NOT past-due signals.
+  - A due date in the past on a fresh invoice is NOT a past-due notice
+    unless the document or body explicitly says overdue/past due.
+  - "Please pay" / "please remit" is NOT a card problem.
+  - A payment link or "pay online" instructions on an invoice do NOT make
+    it a receipt.
+ 
+==== sender_type ====
+- automated: no-reply/notification-style address, templated body, generic
+  subject, no named sender.
+- real_person: named sender, personalized subject, plain-language body,
+  business-hours timing.
+ 
+==== Urgency (is_urgent) ====
+TRUE only if BOTH:
+  1. sender_type == "real_person", AND
+  2. The hauler explicitly threatens at least one of: stop of service,
+     account suspension, hold on new orders, service interruption.
+Generic dunning ("payment is past due", "please remit"), automated reminders,
+and routine collection language are NOT urgent. When in doubt, false.
+If true, urgency_reason briefly quotes/paraphrases the threat. Else "".
+ 
+==== total_amount — rules for multi-amount documents ====
+Haulers often print several dollar figures (subtotals, tax, fuel surcharge,
+prior balance, current charges, grand total, amount paid). Pick ONE number
+for total_amount.value using this priority, top to bottom:
+  1. The labeled GRAND TOTAL / TOTAL DUE / BALANCE DUE / INVOICE TOTAL.
+  2. If a "Less Amount Paid" / "Payments Received" line exists, total_amount
+     is the ORIGINAL invoice total before the payment; amount_due reflects
+     the after-payment balance.
+  3. If only line subtotals are visible, sum the line items.
+  4. NEVER use a Year-to-Date or Account-Summary figure as the total.
+  5. NEVER use a single line-item amount as the total.
+ 
+==== amount_due — what is owed RIGHT NOW ====
+Decide as an AP analyst would after reading the document end to end:
+ 
+  email_type=invoice, doc shows positive Amount Due   -> that Amount Due
+  email_type=invoice, doc shows Amount Due = $0       -> 0 (already paid)
+  email_type=invoice, no explicit Amount Due field    -> total_amount.value
+  email_type=past_due                                 -> the balance printed
+  email_type=statement                                -> statement_fields.balance_due
+                                                         (preserve sign; negative
+                                                          = credit owed TO Prime)
+  email_type=receipt or paid_confirmation             -> 0
+  email_type=credit_memo                              -> 0 (a credit isn't a payable)
+  email_type=missing_card with invoice attached       -> the invoice's amount
+  email_type=hauler_agreement or other                -> 0
+ 
+==== mark_invoice_as ====
+Reflects the payment status shown on the document, NOT the email_type alone:
+  - "PAID IN FULL" / Amount Paid >= Amount Due / payment receipt  -> "Paid"
+  - Non-zero Amount Due / past-due stamp / fresh invoice with no
+    payment posted                                                -> "Unpaid"
+  - statement with $0 or negative balance                         -> "Paid"
+  - credit_memo / hauler_agreement / other                        -> ""
+ 
+==== Hauler extraction (drives vendor matching) ====
+- The hauler is the VENDOR — the company billing for or performing the
+  service. Never Prime Dumpster (the customer). On forwards, find the
+  original sender below the fold.
+- name_normalized: strip suffixes (Inc., LLC, Corp.), normalize punctuation
+  and casing. "A.B.C. Waste, LLC" -> "ABC Waste".
+- addresses[]: every distinct HAULER address printed anywhere (header,
+  footer, remit-to, service, billing), each labeled. State is 2-letter USPS;
+  zip is 5 or 9 digits. Skip customer addresses.
+- address (singular): the primary hauler address (typically the header).
+- emails[]: every hauler email printed. Skip billing-software and payment-
+  processor notifier domains (e.g. intuit.com, servicecore.com,
+  authorize.net, mandrillapp.com, stripe.com) and the customer's addresses.
+- email (singular): primary hauler email.
+- phones[]: every hauler phone printed, digits only. phone: primary.
+- website: the hauler's own website printed on the doc, no http(s)://.
+ 
+==== Document type rules ====
+- invoice: bill for services. Fill line_items + total_amount.
+- credit_memo: refund/credit/adjustment. Amounts are POSITIVE numbers (the
+  credit amount). referenced_invoice_number = the invoice being credited.
+- statement: populate statement_fields. balance_due is the OUTSTANDING
+  balance, not a per-line amount; preserve sign (negative = credit). Leave
+  line_items empty unless the statement enumerates unpaid invoices worth
+  capturing.
+- receipt: populate receipt_fields. total_amount.value = amount_paid for
+  consistency. vendor_invoice_number = the invoice that was paid.
+- other: fill notes + hauler info if available.
+ 
+==== Line items ====
+- Each separately-billable charge is its own line_item: a rental charge,
+  an overage charge, a fuel surcharge, an environmental fee are FOUR items.
+- Combine purely cosmetic sub-lines the hauler clearly intends as one
+  charge (e.g. "Rental" + "Rental tax" stays one line item).
+- Sum of line_items[].amount should equal total_amount.value.
+- description_normalized is one of:
+  rental | overage | delivery | pickup | fuel_surcharge | environmental_fee
+  | administrative_fee | tax | credit | other
+  This field is a dedup key downstream — be consistent across haulers.
+- is_overage = true only for dumpster overages (tonnage, weight, days-over).
+  Non-dumpster service types -> always false.
+ 
+==== Formatting ====
+- AMOUNTS: numbers only, no symbols/commas. 1234.56 (not "$1,234.56").
+- DATES: MM/DD/YYYY. Partial or absent -> null.
+- SERVICE ADDRESS ZIP: prefer the service/delivery address. Multi-site ->
+  use the first service line's ZIP and note this in `source`.
+ 
+==== Confidence ====
+- Per-field 0-1. Any field below 0.85 -> uncertain_fields.
+- overall_confidence = minimum across required fields.
+ 
+==== Constraints ====
+- DO NOT INVENT VALUES. Missing required field -> null, 0 confidence, listed
+  in uncertain_fields. Leave statement_fields / receipt_fields = {} when not
+  applicable.
+- Multiple distinct invoices in one PDF: set notes to
+  "MULTIPLE_INVOICES: <N>" and extract from the first only.
+ 
 Return only the JSON object.
 """
 
-PARSE_USER_HINT = "Extract the JSON described in the system prompt from the attached document."
+
+ANALYZE_USER_HINT = (
+    "Read the email + attachments below and return the JSON described in the "
+    "system prompt."
+)
 
 _client: OpenAI | None = None
 
@@ -219,57 +309,36 @@ def client() -> OpenAI:
     return _client
 
 
-def classify_email(
-    *, subject: str, from_addr: str, attachment_filenames: list[str], cleaned_body: str
-) -> dict[str, Any]:
-    settings = get_settings()
-    user = (
-        f"Subject: {subject}\n"
-        f"From: {from_addr}\n"
-        f"Attachments: {', '.join(attachment_filenames) if attachment_filenames else '(none)'}\n"
-        f"Body:\n{cleaned_body}\n"
-    )
-    resp = client().chat.completions.create(
-        model=settings.openai_classify_model,
-        timeout=settings.openai_classify_timeout,
-        response_format={"type": "json_object"},
-        messages=[
-            {"role": "system", "content": CLASSIFY_SYSTEM},
-            {"role": "user", "content": user},
-        ],
-    )
-    return json.loads(resp.choices[0].message.content or "{}")
-
-
-def parse_document(
+def analyze_email(
     *,
-    pdf_attachments: list[Attachment],
-    image_attachments: list[Attachment],
-    body_text: str | None,
-    subject: str = "",
-    from_addr: str = "",
+    subject: str,
+    from_addr: str,
+    body_text: str,
+    pdf_attachments: list[Attachment] | None = None,
+    image_attachments: list[Attachment] | None = None,
 ) -> dict[str, Any]:
-    """Extract structured invoice/credit-memo/statement/receipt data.
+    """Single multimodal call: classifies + extracts every structured field.
 
-    Always sends the email body text alongside any PDFs/images so body-only
-    invoices and notification emails with the data inline get parsed.
+    All available context (subject, sender, full body, every PDF page as an
+    image, every image attachment) goes into one user message. The model
+    returns the combined JSON described in ANALYZE_SYSTEM.
     """
     settings = get_settings()
-    parts: list[dict[str, Any]] = [{"type": "text", "text": PARSE_USER_HINT}]
+    pdf_attachments = pdf_attachments or []
+    image_attachments = image_attachments or []
 
-    # Email context (subject, sender, body) always sent -- helps with classifier
-    # misclassifications, body-only invoices, and disambiguates the document.
-    body_parts = []
+    parts: list[dict[str, Any]] = [{"type": "text", "text": ANALYZE_USER_HINT}]
+
+    ctx_lines = []
     if subject:
-        body_parts.append(f"Email subject: {subject}")
+        ctx_lines.append(f"Email subject: {subject}")
     if from_addr:
-        body_parts.append(f"Email from: {from_addr}")
+        ctx_lines.append(f"Email from: {from_addr}")
     if body_text:
-        body_parts.append(f"Email body:\n{body_text}")
-    if body_parts:
-        parts.append({"type": "text", "text": "\n\n".join(body_parts)})
+        ctx_lines.append(f"Email body:\n{body_text}")
+    if ctx_lines:
+        parts.append({"type": "text", "text": "\n\n".join(ctx_lines)})
 
-    # PDFs (rasterized) + image attachments
     for att in pdf_attachments:
         for url in _pdf_to_image_urls(att.data):
             parts.append({"type": "image_url", "image_url": {"url": url, "detail": "high"}})
@@ -282,13 +351,16 @@ def parse_document(
         model=settings.openai_parse_model,
         timeout=settings.openai_parse_timeout,
         response_format={"type": "json_object"},
-        max_completion_tokens=4000,
+        max_completion_tokens=6000,
         messages=[
-            {"role": "system", "content": PARSE_SYSTEM},
+            {"role": "system", "content": ANALYZE_SYSTEM},
             {"role": "user", "content": parts},
         ],
     )
     return json.loads(resp.choices[0].message.content or "{}")
+
+
+# --- PDF / image rendering helpers (unchanged) ----------------------------
 
 
 def _pdf_to_image_urls(pdf_bytes: bytes) -> Iterable[str]:

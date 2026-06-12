@@ -92,6 +92,12 @@ def is_pdf(a) -> bool:
     return mime == "application/pdf" or name.endswith(".pdf")
 
 
+def is_image(a) -> bool:
+    mime = (a.mime_type or "").lower()
+    name = (a.filename or "").lower()
+    return mime.startswith("image/") or name.endswith((".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff"))
+
+
 def sender_email(from_addr: str) -> str:
     m = re.search(r"<([^>]+)>", from_addr or "")
     return (m.group(1) if m else (from_addr or "")).strip()
@@ -169,9 +175,11 @@ def verify_vendor_id(vendor_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build_plan_for_fetched(fetched: FetchedEmail, source_label: str) -> dict[str, Any]:
+def build_plan_for_fetched(fetched: FetchedEmail, source_label: str,
+                           allow_empty: bool = False) -> dict[str, Any]:
     """Build the AP_Emails plan. Works for both .eml-parsed and Gmail-fetched emails."""
     pdfs = [a for a in fetched.attachments if is_pdf(a)]
+    images = [a for a in fetched.attachments if is_image(a)]
     se = sender_email(fetched.from_addr)
 
     plan: dict[str, Any] = {
@@ -185,47 +193,42 @@ def build_plan_for_fetched(fetched: FetchedEmail, source_label: str) -> dict[str
     }
 
     # substance check
-    if not fetched.attachments and len(fetched.cleaned_body) < 200:
+    if not fetched.attachments and len(fetched.cleaned_body) < 200 and not allow_empty:
         plan["skipped_reason"] = "no attachments + body < 200 chars (would label ap-no-invoice)"
         return plan
 
-    # classify
-    plan["classification"] = openai_client.classify_email(
-        subject=fetched.subject, from_addr=fetched.from_addr,
-        attachment_filenames=[a.filename for a in fetched.attachments],
-        cleaned_body=fetched.cleaned_body[:8000],
+    # Single multimodal call: full context (subject + from + body + every PDF
+    # + every image) -> one JSON with routing fields AND extraction fields.
+    analysis = openai_client.analyze_email(
+        subject=fetched.subject,
+        from_addr=fetched.from_addr,
+        body_text=fetched.cleaned_body[:8000],
+        pdf_attachments=pdfs,
+        image_attachments=images,
     )
-    email_type = plan["classification"].get("email_type")
+    # Keep `classification` and `parse` separately on the plan for the
+    # existing payload builder + dryrun summary. They're slices of the same
+    # JSON, not separate LLM calls.
+    plan["classification"] = analysis
+    plan["parse"] = analysis
+    email_type = analysis.get("email_type")
 
     if email_type == "hauler_agreement":
         plan["skipped_reason"] = "hauler_agreement (forwarded to CS, no AP_Emails record per policy)"
         return plan
 
-    # Parse whenever there is something to extract from -- a PDF OR substantive
-    # body text. Always include subject + from + body so:
-    #   - Body-only invoices (no attachment) still get parsed
-    #   - Misclassified emails (e.g. "other") still get their data captured
-    #   - PDF + body together help the model disambiguate edge cases
-    has_pdfs_or_images = bool(pdfs)
-    body_has_content = len(fetched.cleaned_body.strip()) >= 120
-    if has_pdfs_or_images or body_has_content:
-        plan["parse"] = openai_client.parse_document(
-            pdf_attachments=pdfs,
-            image_attachments=[],
-            body_text=fetched.cleaned_body[:8000],
-            subject=fetched.subject,
-            from_addr=fetched.from_addr,
-        )
-
     # vendor lookup
     parse = plan["parse"] or {}
     h = parse.get("hauler") or {}
-    candidate_name = h.get("name_normalized") or plan["classification"].get("hauler_name", "")
+    candidate_name = h.get("name_normalized") or h.get("name_as_printed", "")
     hauler_block = {
-        "address": h.get("address") or {},
-        "email":   h.get("email", ""),
-        "phone":   h.get("phone", ""),
-        "website": h.get("website", ""),
+        "address":   h.get("address") or {},
+        "addresses": h.get("addresses") or [],
+        "email":     h.get("email", ""),
+        "emails":    h.get("emails") or [],
+        "phone":     h.get("phone", ""),
+        "phones":    h.get("phones") or [],
+        "website":   h.get("website", ""),
     }
     plan["vendor"] = zoho_client.find_vendor(
         candidate_name=candidate_name, hauler=hauler_block, sender_email=se,
@@ -251,6 +254,7 @@ def build_plan_for_fetched(fetched: FetchedEmail, source_label: str) -> dict[str
     if not hauler_email:
         hauler_email = fetched.hauler_email or se
     email_link = fetched.gmail_link  # link to the email itself
+    decisions: list[str] = []
     plan["payload"] = zoho_client.ap_email_payload(
         parse=parse or None, classification=plan["classification"],
         vendor=plan["vendor"], sender_email=hauler_email,
@@ -258,7 +262,27 @@ def build_plan_for_fetched(fetched: FetchedEmail, source_label: str) -> dict[str
         status=status, extra_summary_tag=extra_tag,
         match_diagnostics=diag, record_tag=record_tag,
         hauler_printed_email=hauler_email,
+        decisions=decisions,
     )
+    plan["decisions"] = decisions
+    # Persist a per-email audit trail so we can dig into wrong calls offline.
+    try:
+        import json as _json
+        from pathlib import Path as _Path
+        _Path("cache/decisions").mkdir(parents=True, exist_ok=True)
+        token = source_label.replace("/", "_").replace(":", "_")
+        with open(f"cache/decisions/{token}.json", "w") as f:
+            _json.dump({
+                "source": source_label,
+                "subject": fetched.subject,
+                "from": fetched.from_addr,
+                "model_output": parse,
+                "vendor_match": plan["vendor"],
+                "decisions": decisions,
+                "final_payload_keys": sorted((plan["payload"] or {}).keys()),
+            }, f, indent=2, default=str)
+    except Exception as exc:
+        print(f"  (decisions log write failed: {exc})")
     plan["method"] = "POST"
     plan["endpoint"] = f"{get_settings().zoho_api_url}/crm/v6/{get_settings().zoho_module_ap_emails}"
     return plan
@@ -340,6 +364,10 @@ def main() -> int:
                          "exists in AP_Emails (dedup).")
     ap.add_argument("--query", default="newer_than:7d",
                     help="Gmail search query (used with --gmail). Default: newer_than:7d")
+    ap.add_argument("--ids", default="",
+                    help="Comma-separated Gmail API message IDs to process (overrides --gmail/--query).")
+    ap.add_argument("--allow-empty", action="store_true",
+                    help="Process emails even if no attachments + body < 200 chars.")
     args = ap.parse_args()
 
     settings = get_settings()
@@ -371,18 +399,22 @@ def main() -> int:
     plans: list[dict[str, Any]] = []
     t0 = time.time()
 
-    if args.gmail:
-        # GMAIL MODE: fetch N fresh messages directly via API
+    if args.ids or args.gmail:
+        # GMAIL MODE: fetch messages directly via API
         from src import google_clients
-        print(f"Fetching {args.gmail} message(s) from Gmail (query: {args.query!r})...")
-        mids = google_clients.list_message_ids(args.query, max_results=args.gmail)
-        if not mids:
-            print(f"No messages match the query."); return 0
-        print(f"Got {len(mids)} message id(s)\n")
+        if args.ids:
+            mids = [m.strip() for m in args.ids.split(",") if m.strip()]
+            print(f"Processing {len(mids)} explicit message id(s) from --ids\n")
+        else:
+            print(f"Fetching {args.gmail} message(s) from Gmail (query: {args.query!r})...")
+            mids = google_clients.list_message_ids(args.query, max_results=args.gmail)
+            if not mids:
+                print(f"No messages match the query."); return 0
+            print(f"Got {len(mids)} message id(s)\n")
         for i, mid in enumerate(mids, 1):
             print(f"[{i}/{len(mids)}] fetching id={mid}...")
             fetched = google_clients.fetch_email(mid)
-            plan = build_plan_for_fetched(fetched, f"gmail:{mid}")
+            plan = build_plan_for_fetched(fetched, f"gmail:{mid}", allow_empty=args.allow_empty)
             if plan.get("payload"):
                 # dedup check by invoice number
                 inv = plan["payload"].get("Hauler_Invoice_Number")

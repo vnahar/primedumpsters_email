@@ -47,21 +47,44 @@ class FetchedEmail:
 
     @property
     def hauler_email(self) -> str:
-        """Best-effort hauler email: Reply-To if real, else From if real, else empty."""
-        SAAS = {"intuit.com", "notification.intuit.com", "quickbooks.intuit.com",
-                "servicecore.com", "authorize.net", "yourdocket.com", "docket.com",
-                "mandrillapp.com", "stripe.com", "paypal.com", "ers-mail.com"}
+        """Best-effort hauler email: Reply-To if real, else From if real, else empty.
+
+        Excludes SaaS notifier domains AND Prime Dumpster's own internal
+        addresses -- forwarded emails ("AP." <ap@primedumpster.com>,
+        Nichole <nichole@primedumpster.com>) put a customer address in the
+        From/Reply-To, which is never the hauler.
+
+        Also validates the extracted value LOOKS like an email (has @, sane
+        length) -- some notifiers (Square, SwipeSimple) put base64 reply
+        tokens or empty <> tags in Reply-To that Zoho will reject.
+        """
+        EXCLUDE = {"intuit.com", "notification.intuit.com", "quickbooks.intuit.com",
+                   "servicecore.com", "authorize.net", "yourdocket.com", "docket.com",
+                   "mandrillapp.com", "stripe.com", "paypal.com", "ers-mail.com",
+                   "primedumpster.com",
+                   # Payment-processor / messaging-relay notifiers:
+                   "squareup.com", "messaging.squareup.com", "reply2.squareup.com",
+                   "swipesimple.com", "post.xero.com", "xero.com", "messages.xero.com",
+                   "notifications.intuit.com", "billing.intuit.com",
+                   "shopify.com", "shopifyemail.com"}
+
         def _extract(addr: str) -> tuple[str, str]:
             m = re.search(r"<([^>]+)>", addr or "")
             full = (m.group(1) if m else (addr or "")).strip()
             domain = full.split("@", 1)[1].lower() if "@" in full else ""
             return full, domain
+
+        def _valid(addr: str, dom: str) -> bool:
+            # Must contain @, be <= 100 chars (Zoho field limit), and not be
+            # a SaaS notifier we have no use for.
+            return bool(addr) and "@" in addr and len(addr) <= 100 and dom not in EXCLUDE
+
         if self.reply_to:
             addr, dom = _extract(self.reply_to)
-            if addr and dom not in SAAS:
+            if _valid(addr, dom):
                 return addr
         addr, dom = _extract(self.from_addr)
-        if addr and dom not in SAAS:
+        if _valid(addr, dom):
             return addr
         return ""
 
@@ -176,6 +199,23 @@ def _read_part_data(svc, message_id: str, body: dict[str, Any]) -> bytes:
 
 
 def clean_body(raw: str) -> str:
+    """Strip HTML and noise markers but KEEP every line of substantive content.
+
+    Earlier versions of this function broke at the first signature/quoted-reply
+    marker (``--``, ``____``, ``====``, ``On ... wrote:``), which silently dropped
+    the entire forwarded-message body for emails like:
+
+        Customer Success Team
+        Prime Dumpster, Inc.
+
+        ---------- Forwarded message ---------
+        From: <kubra.contact@casella.com>
+        ...
+        Amount Due: *$-340.32*
+
+    Result: classify/parse never saw the real content. Now we pass the full
+    body through to the LLMs and let them decide what's relevant.
+    """
     if not raw:
         return ""
     text = raw
@@ -184,17 +224,9 @@ def clean_body(raw: str) -> str:
         for tag in soup(["script", "style", "head", "title", "meta"]):
             tag.decompose()
         text = soup.get_text("\n")
-    lines: list[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith(">"):
-            continue
-        if stripped.startswith(("--", "____", "====")):
-            break
-        if stripped.lower().startswith(("on ", "from:")) and "wrote:" in stripped.lower():
-            break
-        lines.append(line)
-    out = "\n".join(lines)
-    while "\n\n\n" in out:
-        out = out.replace("\n\n\n", "\n\n")
+    # strip Gmail-style [image: ...] placeholders -- they're inline image
+    # references that add token-noise without semantic content.
+    text = re.sub(r"\[image:[^\]]*\]", "", text)
+    # collapse 3+ blank lines so token count stays sane
+    out = re.sub(r"\n{3,}", "\n\n", text)
     return out.strip()
